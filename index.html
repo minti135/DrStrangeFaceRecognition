@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multi-Human Bio-Scanner</title>
+    
+    <!-- Using Face Mesh for High-Detail Multi-Person Tracking -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Courier New', monospace; }
+        #container { position: relative; width: 100vw; height: 100vh; }
+        video { transform: scaleX(-1); position: absolute; width: 100%; height: 100%; object-fit: cover; visibility: hidden; }
+        canvas { transform: scaleX(-1); position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+        
+        #hud {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #00ffcc;
+            z-index: 10;
+            background: rgba(0, 40, 40, 0.7);
+            padding: 15px;
+            border-left: 5px solid #ff0055;
+            pointer-events: none;
+        }
+
+        .count-badge {
+            font-size: 24px;
+            font-weight: bold;
+            color: #fff;
+            text-shadow: 0 0 10px #ff0055;
+        }
+
+        #loading-screen {
+            position: fixed;
+            inset: 0;
+            background: #000;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            color: #ff0055;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="loading-screen">
+        <h1>SYNCHRONIZING MULTI-LINK...</h1>
+        <p>Initializing Collective Bio-Intelligence</p>
+    </div>
+
+    <div id="hud">
+        <div style="letter-spacing: 2px;">THREAT SCANNER</div>
+        <div style="margin: 10px 0;">HUMANS DETECTED: <span id="human-count" class="count-badge">0</span></div>
+        <div id="status-text" style="font-size: 10px; color: #ff0055;">SCANNING AREA...</div>
+    </div>
+
+    <div id="container">
+        <video id="input-video"></video>
+        <canvas id="output-canvas"></canvas>
+    </div>
+
+<script>
+const videoElement = document.getElementById('input-video');
+const canvasElement = document.getElementById('output-canvas');
+const canvasCtx = canvasElement.getContext('2d');
+const countDisplay = document.getElementById('human-count');
+
+/**
+ * INITIALIZE MULTI-FACE MESH
+ */
+const faceMesh = new FaceMesh({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+});
+
+faceMesh.setOptions({
+    maxNumFaces: 4,           // <--- THIS ENABLES MULTI-PERSON DETECTION
+    refineLandmarks: false,   // Set to false for faster performance on many people
+    minDetectionConfidence: 0.5,
+    minTrackingConfidence: 0.5
+});
+
+faceMesh.onResults(onResults);
+
+function onResults(results) {
+    // Remove loading screen
+    document.getElementById('loading-screen').style.display = 'none';
+
+    canvasElement.width = videoElement.videoWidth;
+    canvasElement.height = videoElement.videoHeight;
+
+    canvasCtx.save();
+    canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+    
+    // 1. Draw Camera Background
+    canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+    // 2. Track Number of Humans
+    const numDetected = results.multiFaceLandmarks ? results.multiFaceLandmarks.length : 0;
+    countDisplay.innerText = numDetected;
+
+    // 3. Draw Overlays for EACH detected person
+    if (results.multiFaceLandmarks) {
+        results.multiFaceLandmarks.forEach((landmarks, index) => {
+            // Draw the "Cyber Mesh" Tesselation
+            drawConnectors(canvasCtx, landmarks, FACEMESH_TESSELATION, 
+                {color: '#00ffcc44', lineWidth: 1});
+            
+            // Draw Eye Outlines with a different color per person
+            const hue = (index * 60) % 360;
+            drawConnectors(canvasCtx, landmarks, FACEMESH_LIPS, {color: `hsl(${hue}, 100%, 50%)`});
+            drawConnectors(canvasCtx, landmarks, FACEMESH_LEFT_EYE, {color: '#ffffff'});
+            drawConnectors(canvasCtx, landmarks, FACEMESH_RIGHT_EYE, {color: '#ffffff'});
+
+            // Optional: Draw a "Targeting Square" around the head
+            drawBoundingBox(landmarks, index);
+        });
+    }
+
+    canvasCtx.restore();
+}
+
+function drawBoundingBox(landmarks, id) {
+    // Simple logic to find the edges of the face for a HUD box
+    let minX = 1, maxX = 0, minY = 1, maxY = 0;
+    landmarks.forEach(p => {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+    });
+
+    const w = canvasElement.width;
+    const h = canvasElement.height;
+    
+    canvasCtx.strokeStyle = '#ff0055';
+    canvasCtx.lineWidth = 2;
+    canvasCtx.setLineDash([5, 5]);
+    canvasCtx.strokeRect(minX * w - 10, minY * h - 10, (maxX - minX) * w + 20, (maxY - minY) * h + 20);
+    canvasCtx.setLineDash([]);
+    
+    canvasCtx.fillStyle = '#ff0055';
+    canvasCtx.fillText(`SUBJECT_${id + 1}`, minX * w, minY * h - 15);
+}
+
+/**
+ * CAMERA START
+ */
+const camera = new Camera(videoElement, {
+    onFrame: async () => {
+        await faceMesh.send({image: videoElement});
+    },
+    width: 640,
+    height: 480
+});
+camera.start();
+
+window.addEventListener('resize', () => {
+    canvasElement.width = window.innerWidth;
+    canvasElement.height = window.innerHeight;
+});
+</script>
+</body>
+</html>
